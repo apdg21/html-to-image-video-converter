@@ -2,6 +2,8 @@
 // Fetches a public page and rewrites its asset URLs to go through this same endpoint,
 // so the converter can read images, fonts and CSS without CORS problems.
 // Optional: set env var ALLOWED_HOSTS="example.com,cdn.example.com" to restrict which sites can be loaded.
+// Recommended in production: also add a Cloudflare rate-limiting rule for /api/fetch* so the
+// endpoint can't be used as an open download proxy.
 
 const MAX = 25 * 1024 * 1024;
 const UA = 'Mozilla/5.0 (compatible; HTMLtoCreative/1.0)';
@@ -32,7 +34,7 @@ async function readBounded(body, limit) {
 function allowed(u, env) {
   if (!/^https?:$/.test(u.protocol)) return 'Only http and https links are allowed.';
   if (u.port && u.port !== '80' && u.port !== '443') return 'Custom ports are not allowed.';
-  const h = u.hostname.toLowerCase();
+  const h = u.hostname.toLowerCase().replace(/\.+$/, '');
   if (h === 'localhost' || /\.(local|localhost|internal|lan|home)$/.test(h) || !h.includes('.')) return 'That host is not allowed.';
   if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':') || h.startsWith('[')) return 'IP addresses are not allowed.';
   if (env && env.ALLOWED_HOSTS) {
@@ -43,6 +45,7 @@ function allowed(u, env) {
 }
 
 export async function onRequest({ request, env }) {
+  if (request.method !== 'GET') return bad('Method not allowed.', 405);
   const here = new URL(request.url), origin = here.origin;
   if (request.headers.get('Sec-Fetch-Site') === 'cross-site') return bad('Forbidden', 403);
 
