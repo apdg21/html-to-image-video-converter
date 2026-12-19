@@ -86,6 +86,13 @@ button.go:disabled{opacity:.45;cursor:default;box-shadow:none}
 .tx input[type=color]{padding:2px;height:36px}
 .wrapr{flex-wrap:wrap}
 @media(max-width:560px){.tx{grid-template-columns:repeat(2,1fr)}.top{flex-direction:column}.player{flex-wrap:wrap}}
+.ovc{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;background:var(--card2)}
+.ovc label{margin:0 0 3px;font-size:11px}
+.ovname{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12.5px;font-weight:600;color:var(--ink);min-width:0}
+.ovname span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovname small{color:var(--mut);font-weight:400;white-space:nowrap}
+.ovacts{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}
+@media(max-width:560px){.ovc{grid-template-columns:repeat(2,1fr)}}
 details{border-top:1px solid var(--line);padding:11px 0}
 summary{cursor:pointer;font-size:13px;font-weight:600;list-style:none;display:flex;align-items:center;justify-content:space-between;color:var(--ink)}
 summary::-webkit-details-marker{display:none}
@@ -171,6 +178,14 @@ footer a:hover{border-bottom-color:currentColor}
 <div class="row wrapr"><div><label style="margin-top:0">Start (s)</label><input id="ts" type="number" step=".1" min="0" placeholder="0"></div><div><label style="margin-top:0">End (s)</label><input id="te" type="number" step=".1" min="0"></div><div><label style="margin-top:0">Cut out from (s)</label><input id="cf" type="number" step=".1" min="0" placeholder="optional"></div><div><label style="margin-top:0">…to (s)</label><input id="ct" type="number" step=".1" min="0" placeholder="optional"></div></div>
 <div class="chips"><button class="chip" data-set="ts">Start = here</button><button class="chip" data-set="te">End = here</button><button class="chip" data-set="cf">Cut from here</button><button class="chip" data-set="ct">Cut to here</button><button class="chip" data-set="clr">Clear cut</button></div>
 <div class="msg" id="olen"></div>
+</div>
+<div class="part">
+<h2 class="sect">Video overlays</h2>
+<p class="hint" style="margin:0 0 10px">Add more clips that play at the same time as your video. They are muted — combine them with positions, blend modes and opacity for effects (Screen adds light, Multiply adds texture, Difference for inverted flashes).</p>
+<div id="ovList"></div>
+<button class="chip" id="ovAdd">+ Add overlay video</button>
+<input type="file" id="ovFile" accept="video/*" multiple class="hide">
+<div id="ovPool" aria-hidden="true" style="position:fixed;left:-9999px;top:0;width:2px;height:2px;overflow:hidden;pointer-events:none"></div>
 </div>
 <div class="part">
 <h2 class="sect">Text overlays</h2>
@@ -352,8 +367,8 @@ $('#lu').onclick=async()=>{const u=$('#url').value.trim();if(!/^https?:\/\//i.te
   $('#fn').textContent=u;$('#res').style.display='none';analyze()}
  catch(e){$('#msg').textContent='Could not load that link: '+(e.message||e)+' (Link loading only works on the Cloudflare site that includes the /api/fetch function.)'}};
 $('#url').onkeydown=e=>{if(e.key==='Enter')$('#lu').click()};
-function setVid(on){vidMode=on;if(on)showEd(false);$('#htmlOpts').classList.toggle('hide',on);$('#stage').classList.toggle('hide',on);$('#vwrap').classList.toggle('hide',!on);$('#keepBox').classList.toggle('hide',!on);$('#go').textContent=on?'Export video':'Convert';if(on)$('#amsg').textContent=AUD?$('#amsg').textContent:'Loops or trims to fit the video length.'}
-$('#vid').onchange=e=>{const f=e.target.files[0];if(!f)return;base=f.name.replace(/\.[^.]+$/,'')||'video';if(vidURL)URL.revokeObjectURL(vidURL);vidURL=URL.createObjectURL(f);$('#pv').src=vidURL;['ts','cf','ct'].forEach(i=>$('#'+i).value='');$('#fn').textContent=f.name;$('#res').style.display='none';setVid(true);$('#go').disabled=false;$('#msg').textContent='Video loaded. Add music and/or a voiceover, then export.'};
+function setVid(on){vidMode=on;if(on)showEd(false);else syncOv(null,false);$('#htmlOpts').classList.toggle('hide',on);$('#stage').classList.toggle('hide',on);$('#vwrap').classList.toggle('hide',!on);$('#keepBox').classList.toggle('hide',!on);$('#go').textContent=on?'Export video':'Convert';if(on)$('#amsg').textContent=AUD?$('#amsg').textContent:'Loops or trims to fit the video length.'}
+$('#vid').onchange=e=>{const f=e.target.files[0];if(!f)return;base=f.name.replace(/\.[^.]+$/,'')||'video';if(vidURL)URL.revokeObjectURL(vidURL);vidURL=URL.createObjectURL(f);$('#pv').src=vidURL;['ts','cf','ct'].forEach(i=>$('#'+i).value='');$('#fn').textContent=f.name;$('#res').style.display='none';clearOv();setVid(true);$('#go').disabled=false;$('#msg').textContent='Video loaded. Add music, a voiceover or video overlays, then export.'};
 //#pure-start
 const FONTS={Arial:'Arial, Helvetica, sans-serif',Georgia:'Georgia, serif',Impact:'Impact, Haettenschweiler, sans-serif','Trebuchet MS':'"Trebuchet MS", sans-serif','Courier New':'"Courier New", monospace',Verdana:'Verdana, sans-serif'};
 const BOX={dark:'rgba(0,0,0,.65)',light:'rgba(255,255,255,.92)',accent:'#ff7a45'};
@@ -379,12 +394,12 @@ const esc=t=>String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'
 const getTrim=d=>trimOf(d,$('#ts').value,$('#te').value,$('#cf').value,$('#ct').value);
 const PV=$('#pv'),PC=$('#pc'),pctx=PC.getContext('2d');let pl=false;
 const nowOut=()=>{const o=outT(PV.currentTime,getTrim(PV.duration||0));return o==null?0:o};
-function paint(){if(!PV.videoWidth)return;pctx.drawImage(PV,0,0,PC.width,PC.height);const T=getTrim(PV.duration);drawTx(pctx,PC.width,PC.height,outT(PV.currentTime,T));
- $('#scrub').value=PV.currentTime;$('#tl').textContent=(nowOut()).toFixed(1)+'s / '+T.len.toFixed(1)+'s';$('#olen').textContent='Finished video length: '+T.len.toFixed(1)+'s'+(T.cf!=null?' (with a section cut out)':'')}
+function paint(){if(!PV.videoWidth)return;const T=getTrim(PV.duration),o=outT(PV.currentTime,T);pctx.drawImage(PV,0,0,PC.width,PC.height);syncOv(o,pl);drawOverlays(pctx,PC.width,PC.height,o);drawTx(pctx,PC.width,PC.height,o);
+ $('#scrub').value=PV.currentTime;$('#tl').textContent=(o==null?0:o).toFixed(1)+'s / '+T.len.toFixed(1)+'s';$('#olen').textContent='Finished video length: '+T.len.toFixed(1)+'s'+(T.cf!=null?' (with a section cut out)':'')}
 PV.onloadedmetadata=async()=>{await fixDur(PV);if(!isFinite(PV.duration)||PV.duration<=0){$('#msg').textContent='Could not read the length of this video. Try re-saving it as a standard MP4.';return}PC.width=PV.videoWidth;PC.height=PV.videoHeight;$('#te').value=+PV.duration.toFixed(2);$('#scrub').max=PV.duration;PV.currentTime=0;PV.onseeked=paint;paint()};
 function loop(){if(!pl)return;const T=getTrim(PV.duration);if(T.cf!=null&&PV.currentTime>=T.cf&&PV.currentTime<T.ct)PV.currentTime=T.ct;
- if(PV.currentTime>=T.e-.03||PV.ended){PV.pause();pl=false;$('#pp').textContent='▶ Play';PV.currentTime=T.s;return}paint();requestAnimationFrame(loop)}
-$('#pp').onclick=()=>{if(pl){PV.pause();pl=false;$('#pp').textContent='▶ Play';return}const T=getTrim(PV.duration);if(PV.currentTime<T.s||PV.currentTime>=T.e-.05)PV.currentTime=T.s;PV.muted=false;PV.play();pl=true;$('#pp').textContent='❚❚ Pause';loop()};
+ if(PV.currentTime>=T.e-.03||PV.ended){PV.pause();pl=false;$('#pp').textContent='▶ Play';syncOv(null,false);PV.currentTime=T.s;return}paint();requestAnimationFrame(loop)}
+$('#pp').onclick=()=>{if(pl){PV.pause();pl=false;$('#pp').textContent='▶ Play';syncOv(nowOut(),false);return}const T=getTrim(PV.duration);if(PV.currentTime<T.s||PV.currentTime>=T.e-.05)PV.currentTime=T.s;PV.muted=false;PV.play();pl=true;$('#pp').textContent='❚❚ Pause';syncOv(nowOut(),true);loop()};
 $('#scrub').oninput=e=>{PV.currentTime=+e.target.value};
 ['ts','te','cf','ct'].forEach(id=>$('#'+id).oninput=paint);
 document.querySelectorAll('[data-set]').forEach(b=>b.onclick=()=>{const k=b.dataset.set;if(k==='clr'){$('#cf').value=$('#ct').value=''}else $('#'+k).value=PV.currentTime.toFixed(2);paint()});
@@ -399,23 +414,80 @@ $('#tList').oninput=e=>{const t=e.target,i=t.dataset.i;if(i==null||!t.dataset.k)
 $('#tList').onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;const i=+b.dataset.i,n=+nowOut().toFixed(1),a=b.dataset.a;if(a==='del')TX.splice(i,1);else if(a==='ns'){TX[i].s=n;if(TX[i].e<=n)TX[i].e=+(n+3).toFixed(1)}else TX[i].e=n;renderTx();paint()};
 $('#tAdd').onclick=()=>{const n=+nowOut().toFixed(1);TX.push({text:'Your text here',s:n,e:+(n+3).toFixed(1),pos:'bottom',size:6,color:'#ffffff',box:'dark',anim:'fade',font:'Arial'});renderTx();paint()};
 renderTx();
+// ---------- Overlay video clips (play simultaneously with the main video) ----------
+const OVPOS=[['full','Full screen'],['center','Center'],['tl','Top left'],['tr','Top right'],['bl','Bottom left'],['br','Bottom right'],['th','Top half'],['bh','Bottom half'],['lh','Left half'],['rh','Right half']];
+const OVBLEND=[['source-over','Normal'],['screen','Screen (add light)'],['multiply','Multiply (texture)'],['overlay','Overlay'],['lighten','Lighten'],['darken','Darken'],['difference','Difference'],['lighter','Add / glow']];
+const OV=[],OVX=new Map();let ovSeq=0;
+function ovRect(ov,W,H,el){const sw=el.videoWidth||16,sh=el.videoHeight||9,m=Math.round(Math.min(W,H)*.04);
+ if(ov.pos==='full')return{x:0,y:0,w:W,h:H};
+ if(ov.pos==='th')return{x:0,y:0,w:W,h:Math.round(H/2)};
+ if(ov.pos==='bh')return{x:0,y:Math.round(H/2),w:W,h:Math.round(H/2)};
+ if(ov.pos==='lh')return{x:0,y:0,w:Math.round(W/2),h:H};
+ if(ov.pos==='rh')return{x:Math.round(W/2),y:0,w:Math.round(W/2),h:H};
+ const p=Math.max(10,Math.min(100,+ov.size||35))/100,w=Math.round(W*p),h=Math.round(w*sh/sw);
+ const x=ov.pos==='tl'||ov.pos==='bl'?m:ov.pos==='tr'||ov.pos==='br'?W-w-m:Math.round((W-w)/2);
+ const y=ov.pos==='tl'||ov.pos==='tr'?m:ov.pos==='bl'||ov.pos==='br'?H-h-m:Math.round((H-h)/2);
+ return{x,y,w,h}}
+function drawCover(c,el,x,y,w,h){const sw=el.videoWidth,sh=el.videoHeight;if(!sw||!sh)return;const k=Math.max(w/sw,h/sh),cw=w/k,ch=h/k;c.drawImage(el,(sw-cw)/2,(sh-ch)/2,cw,ch,x,y,w,h)}
+function drawOverlays(c,W,H,o){if(o==null||!OV.length)return;for(const ov of OV){const el=OVX.get(ov)||ov.el;if(!el||!el.videoWidth||o<ov.s||o>=ov.e)continue;
+ const r=ovRect(ov,W,H,el);c.save();c.globalAlpha=Math.max(0,Math.min(1,(+ov.op||0)/100));c.globalCompositeOperation=ov.blend||'source-over';drawCover(c,el,r.x,r.y,r.w,r.h);c.restore()}}
+function syncOv(o,playing){for(const ov of OV){const el=ov.el;if(!el||!el.duration)continue;const inside=o!=null&&o>=ov.s&&o<ov.e;
+ if(!inside){if(!el.paused)el.pause();continue}const lt=Math.max(0,Math.min(el.duration-.02,o-ov.s));
+ if(playing){if(el.paused){try{el.currentTime=lt}catch(e){}el.play().catch(()=>{})}else if(Math.abs(el.currentTime-lt)>.25){try{el.currentTime=lt}catch(e){}}}
+ else{if(!el.paused)el.pause();if(Math.abs(el.currentTime-lt)>.04){try{el.currentTime=lt}catch(e){}}}}}
+async function prepOvExport(){endOvExport();for(const ov of OV){if(!ov.url)continue;const el=document.createElement('video');el.src=ov.url;el.muted=true;el.playsInline=true;el.preload='auto';await new Promise(r=>{el.onloadedmetadata=r;el.onerror=r});OVX.set(ov,el)}}
+function syncOvExport(o){for(const ov of OV){const el=OVX.get(ov);if(!el||!el.duration)continue;const inside=o!=null&&o>=ov.s&&o<ov.e;
+ if(!inside){if(!el.paused)el.pause();continue}const lt=Math.max(0,Math.min(el.duration-.02,o-ov.s));
+ if(el.paused){try{el.currentTime=lt}catch(e){}el.play().catch(()=>{})}else if(Math.abs(el.currentTime-lt)>.25){try{el.currentTime=lt}catch(e){}}}}
+function endOvExport(){for(const el of OVX.values()){try{el.pause();el.removeAttribute('src');el.load()}catch(e){}}OVX.clear()}
+function renderOv(){$('#ovList').innerHTML=OV.map((ov,i)=>{const d=`data-ovi="${i}" data-ok=`;return `<div class="ovc">
+<div class="ovname"><span>${esc(ov.name)}</span><small>${ov.dur?ov.dur.toFixed(1)+'s clip':''}</small></div>
+<div><label>Start (s)</label><input ${d}"s" type="number" step=".1" min="0" value="${ov.s}"></div>
+<div><label>End (s)</label><input ${d}"e" type="number" step=".1" min="0" value="${ov.e}"></div>
+<div><label>Position</label><select ${d}"pos">${so(OVPOS,ov.pos)}</select></div>
+<div><label>Size % of width</label><input ${d}"size" type="number" min="10" max="100" step="1" value="${ov.size}"></div>
+<div><label>Blend</label><select ${d}"blend">${so(OVBLEND,ov.blend)}</select></div>
+<div><label>Opacity %</label><input ${d}"op" type="number" min="0" max="100" step="1" value="${ov.op}"></div>
+<div class="ovacts"><button class="chip" data-oa="ns" data-ovi="${i}">start = now</button><button class="chip" data-oa="ne" data-ovi="${i}">end = now</button><button class="chip" data-oa="del" data-ovi="${i}">Remove</button></div>
+</div>`}).join('')||'<p class="hint" style="margin:0 0 8px">No overlay clips yet.</p>'}
+async function addOvFiles(files){for(const f of files){
+ const url=URL.createObjectURL(f),el=document.createElement('video');el.src=url;el.muted=true;el.playsInline=true;el.preload='auto';el.style.width='2px';el.style.height='2px';$('#ovPool').appendChild(el);
+ const dur=await new Promise(r=>{el.onloadedmetadata=()=>r(isFinite(el.duration)&&el.duration>0?el.duration:0);el.onerror=()=>r(0)});
+ if(!dur){el.removeAttribute('src');el.remove();URL.revokeObjectURL(url);$('#msg').textContent='Could not read '+f.name+' as a video.';continue}
+ const s=+Math.max(0,nowOut()).toFixed(1);
+ OV.push({name:f.name,url,el,dur,s,e:+(s+dur).toFixed(1),pos:'br',size:35,blend:'source-over',op:100});
+ el.onseeked=()=>{if(!pl&&vidMode)paint()}}
+ if($('#ovList')){renderOv();paint()}}
+function dropOvEl(ov){if(ov.el){try{ov.el.pause();ov.el.removeAttribute('src');ov.el.load();ov.el.remove()}catch(e){}}if(ov.url)try{URL.revokeObjectURL(ov.url)}catch(e){}}
+function removeOv(i){const ov=OV[i];if(!ov)return;dropOvEl(ov);OV.splice(i,1);renderOv();paint()}
+function clearOv(){OV.forEach(dropOvEl);OV.length=0;renderOv()}
+$('#ovAdd').onclick=()=>$('#ovFile').click();
+$('#ovFile').onchange=e=>{const fs=[...e.target.files];e.target.value='';if(fs.length)addOvFiles(fs)};
+$('#ovList').oninput=e=>{const t=e.target,i=t.dataset.ovi;if(i==null||!t.dataset.ok)return;const ov=OV[+i];if(!ov)return;ov[t.dataset.ok]=t.type==='number'?+t.value:t.value;paint()};
+$('#ovList').onclick=e=>{const b=e.target.closest('[data-oa]');if(!b)return;const i=+b.dataset.ovi,ov=OV[i];if(!ov)return;const a=b.dataset.oa;
+ if(a==='del'){removeOv(i);return}
+ const n=+Math.max(0,nowOut()).toFixed(1);
+ if(a==='ns'){const d=Math.max(.1,ov.e-ov.s);ov.s=n;ov.e=+(n+d).toFixed(1)}else if(a==='ne')ov.e=+(Math.max(ov.s+.1,n)).toFixed(1);
+ renderOv();paint()};
+renderOv();
 async function fixDur(v){if(isFinite(v.duration)&&v.duration>0)return;
  await new Promise(r=>{const f=()=>{if(isFinite(v.duration)){v.removeEventListener('timeupdate',f);v.removeEventListener('durationchange',f);r()}};v.addEventListener('timeupdate',f);v.addEventListener('durationchange',f);v.currentTime=1e7;setTimeout(r,5000)});
  try{await seekTo(v,0)}catch(e){}}
 const seekTo=(v,t)=>new Promise(r=>{if(Math.abs(v.currentTime-t)<.01)return r();v.onseeked=()=>{v.onseeked=null;r()};v.currentTime=t});
 async function addSound(){
  if(pl){PV.pause();pl=false;$('#pp').textContent='▶ Play'}
+ OV.forEach(o=>{if(o.el&&!o.el.paused)o.el.pause()});
  const v=document.createElement('video');v.src=vidURL;v.playsInline=true;v.preload='auto';
  await new Promise((r,j)=>{v.onloadedmetadata=r;v.onerror=()=>j(new Error('Could not read that video.'))});
  await fixDur(v);const d=v.duration;if(!isFinite(d)||d<=0)throw new Error('Could not read the video length. Try re-saving the video as a standard MP4.');
  const T=getTrim(d),trimmed=T.s>0||T.e<d-.05||T.cf!=null;
- if(!AUD&&!VO&&!TX.length&&!trimmed&&$('#keep').value==='1')throw new Error('Add music, a voiceover, text, or a trim first.');
+ if(!AUD&&!VO&&!OV.length&&!TX.length&&!trimmed&&$('#keep').value==='1')throw new Error('Add music, a voiceover, an overlay clip, text, or a trim first.');
  const total=T.len,w=v.videoWidth&~1,h=v.videoHeight&~1,cv=document.createElement('canvas');cv.width=w;cv.height=h;const x=cv.getContext('2d');
  const ac=new (window.AudioContext||window.webkitAudioContext)();await ac.resume();const dst=ac.createMediaStreamDestination(),bus=ac.createGain(),og=ac.createGain();
  bus.connect(dst);og.gain.value=$('#keep').value==='1'?1:0;ac.createMediaElementSource(v).connect(og);og.connect(bus);
  const mime=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m));
  if(!mime)throw new Error('This browser cannot record video.');outExt=mime.startsWith('video/mp4')?'mp4':'webm';
- await seekTo(v,T.s);x.drawImage(v,0,0,w,h);drawTx(x,w,h,0);
+ await seekTo(v,T.s);if(OV.length)await prepOvExport();x.drawImage(v,0,0,w,h);drawOverlays(x,w,h,0);drawTx(x,w,h,0);
  const rec=new MediaRecorder(new MediaStream([...cv.captureStream(30).getVideoTracks(),...dst.stream.getAudioTracks()]),{mimeType:mime,videoBitsPerSecond:12e6}),ch=[];rec.ondataavailable=e=>e.data.size&&ch.push(e.data);
  const done=new Promise(r=>rec.onstop=r);
  rec.start();await v.play();const T0=ac.currentTime+.02;
@@ -431,8 +503,8 @@ async function addSound(){
   const t=v.currentTime;
   if(T.cf!=null&&!jumped&&t>=T.cf){jumped=true;seeking=true;await seekTo(v,T.ct);seeking=false;requestAnimationFrame(tick);return}
   if(t>=T.e-.03||v.ended)return res();
-  const o=outT(t,T);x.drawImage(v,0,0,w,h);drawTx(x,w,h,o);setP('Processing '+(o||0).toFixed(1)+'s / '+total.toFixed(1)+'s (keep this tab open)',Math.min(1,(o||0)/total));requestAnimationFrame(tick)})()});
- v.pause();rec.stop();await done;ac.close();return new Blob(ch,{type:mime.split(';')[0]})}
+  const o=outT(t,T);if(OV.length)syncOvExport(o);x.drawImage(v,0,0,w,h);drawOverlays(x,w,h,o);drawTx(x,w,h,o);setP('Processing '+(o||0).toFixed(1)+'s / '+total.toFixed(1)+'s (keep this tab open)',Math.min(1,(o||0)/total));requestAnimationFrame(tick)})()});
+ v.pause();rec.stop();await done;endOvExport();ac.close();return new Blob(ch,{type:mime.split(';')[0]})}
 function checkRenderBudget(mode,format){
  if(vidMode)return; // video re-encoding keeps the source clip's own resolution
  const w=W(),h=H();
